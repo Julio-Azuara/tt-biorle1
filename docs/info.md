@@ -60,10 +60,27 @@ To observe drdy (uo_out[1]), it goes high when the UART starts transmitting and 
 | [0] | uart_tx | UART serial stream |
 | [1] | drdy | High while UART buffer non-empty |
 | [2] | frame_active | High while SPI CS_N is asserted |
-| [3] | spi_error | SPI frame incomplete (CS_N rose before 72 bits) |
+| [3] | spi_error | Malformed SPI frame: CS_N rose before 72 bits, or extra SCK edges after bit 72 |
 | [4] | overflow_flag | Delta clamping applied on last sample |
 | [5] | frame_sync | 1-cycle pulse at start of each (value, count) pair |
 | [7:6] | comp_ratio | Rolling 2-bit compression ratio estimate |
+
+| uio bit | Signal | Meaning |
+|---------|--------|---------|
+| [0] (output) | uart_overrun | Sticky: a compressed byte was dropped because the UART was saturated. The stream after this point is not decodable. Cleared by reset. |
+| [1] (output) | sat_seen | Sticky: delta clamping (±127) occurred at least once. Cleared by reset. |
+| [7:2] | — | Unused (inputs) |
+
+### Behavior notes (v1.1)
+
+- `bypass`, `flush` and `channel_sel` are synchronized internally; they can be driven from DIP switches or the demo-board RP2350 at any time.
+- `flush` is edge-triggered: holding it high requests exactly one flush.
+- When a delta is clamped, the encoder tracks the decoder's reconstruction, so the reconstructed signal converges back to the input at up to 127 LSB per sample. The first samples after reset converge from 0.
+- UART capacity: 2 bytes per sample in the worst case (no compression) need 540 clock cycles, i.e. up to ~46 kSPS. The ADS1292R maximum of 8 kSPS leaves a 5.8x margin.
+
+### Test with the Tiny Tapeout demo board (no ADS1292R needed)
+
+The demo-board RP2350 can emulate the ADS1292R (bit-banged SPI frames on ui_in[2:0]) and capture the UART stream on uo_out[0] with a PIO receiver at 925,926 bps. Set the project clock to 25 MHz, stream ECG samples, pulse `flush`, then decode the (value, count) pairs and compare them with the original samples. Check that uio[0] (uart_overrun) and uo_out[3] (spi_error) stay low.
 
 ## External hardware
 
