@@ -552,7 +552,9 @@ module biorle1_out #(
             assert(f_n == {1'b0, buf_full});            // queue == buffer
             if (buf_full) assert(f_q0 == buf_data);      // same content
             if (f_start)  assert(f_loaded == f_head);    // FIFO order (BUG-01)
-            assert(bit_cnt <= 4'd9);
+            // bit_cnt reaches 10 on the final tick and is ignored in IDLE.
+            if (state == STATE_TX) assert(bit_cnt <= 4'd9);
+            assert(bit_cnt <= 4'd10);
             assert(baud_cnt <= BAUD_DIV);
             if (state == STATE_IDLE) assert(uart_tx == 1'b1);
         end

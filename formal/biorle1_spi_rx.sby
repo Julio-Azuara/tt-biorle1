@@ -8,7 +8,7 @@ cover
 prove: mode prove
 prove: depth 40
 cover: mode cover
-cover: depth 60
+cover: depth 400
 
 [engines]
 smtbmc boolector

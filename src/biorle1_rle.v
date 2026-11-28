@@ -502,6 +502,15 @@ module biorle1_rle (
             if (state == RUNNING || state == EMIT_VALUE) assert(run_count != 8'd0);
             if (out_valid && out_is_count) assert(out_byte != 8'd0);
             if (state == IDLE) assert(!buf_valid);
+            // Strengthening invariants for the induction step: the output
+            // strobes are a function of the FSM state, and a buffered delta
+            // can only exist right after the delta that filled it.
+            assert((state == EMIT_VALUE) == (out_valid && !out_is_count));
+            assert((state == EMIT_COUNT) == (out_valid &&  out_is_count));
+            if (state == RUNNING)    assert(!buf_valid);
+            if (state == EMIT_COUNT) assert(out_byte == run_count);
+            if (state == EMIT_VALUE && buf_valid) assert(f_gap == 3'd0);
+            if (state == EMIT_COUNT && buf_valid) assert(f_gap <= 3'd1);
         end
     end
 
