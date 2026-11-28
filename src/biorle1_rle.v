@@ -156,6 +156,13 @@ module biorle1_rle (
     reg [7:0] buf_delta;
     reg       buf_valid;
 
+    // v1.1 (BUG-03): flush is now a one-cycle pulse from a synchronizer in the
+    // top level. A request that cannot be served immediately (because a delta
+    // arrives in the same cycle, or the FSM is emitting) is held here until the
+    // FSM returns to RUNNING with no delta_valid. In v1.0 such a request was lost.
+    reg       flush_pending;
+    wire      flush_req = flush | flush_pending;
+
     // Compression ratio rolling counter.
     // ratio_cnt counts the number of same-delta events (i.e., run_count
     // increments) within a 64-sample window. A 6-bit counter saturates at 63.
@@ -200,6 +207,7 @@ module biorle1_rle (
             run_count    <= 8'h00;
             buf_delta    <= 8'h00;
             buf_valid    <= 1'b0;
+            flush_pending <= 1'b0;
             out_byte     <= 8'h00;
             out_valid    <= 1'b0;
             out_is_count <= 1'b0;
@@ -220,6 +228,8 @@ module biorle1_rle (
             // -----------------------------------------------------------------
             out_valid  <= 1'b0;
             frame_sync <= 1'b0;
+            if (flush)
+                flush_pending <= 1'b1;   // Latch request; served in RUNNING
 
             // -----------------------------------------------------------------
             // FSM: state transitions and datapath operations
@@ -245,8 +255,10 @@ module biorle1_rle (
                         // This is the first sample of (potentially) a new run,
                         // so it counts as one sample in the telemetry window.
                         sample_cnt <= sample_cnt + 6'd1;
+                    end else begin
+                        // flush while IDLE with no new delta: nothing to emit.
+                        flush_pending <= 1'b0;
                     end
-                    // flush while IDLE: no pending run, nothing to emit. No action.
                 end
 
                 // =============================================================
@@ -258,7 +270,8 @@ module biorle1_rle (
                 // pair it goes to EMIT_COUNT, which then decides the next state.
                 // =============================================================
                 RUNNING: begin
-                    if (flush && !delta_valid) begin
+                    if (flush_req && !delta_valid) begin
+                        flush_pending <= 1'b0;   // Request served
                         // -------------------------------------------------------
                         // FLUSH path (no simultaneous delta_valid):
                         // End-of-frame requested. Emit the pending run immediately

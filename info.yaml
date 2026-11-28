@@ -46,8 +46,8 @@ pinout:
   uo[7]: "comp_ratio[1]"
 
   # Bidirectional pins
-  uio[0]: ""
-  uio[1]: ""
+  uio[0]: "uart_overrun (sticky)"
+  uio[1]: "sat_seen (sticky)"
   uio[2]: ""
   uio[3]: ""
   uio[4]: ""

@@ -206,7 +206,15 @@ module biorle1_out (
     // waiting in the single-entry buffer or currently being serialized.
     // The host MCU may use drdy to wake from low-power sleep on an edge trigger.
     // Connect drdy → uo_out[1] in the top-level module.
-    output reg        drdy        // High while buffer non-empty or TX in progress
+    output reg        drdy,       // High while buffer non-empty or TX in progress
+
+    // -------------------------------------------------------------------------
+    // Overrun flag (v1.1, BUG-02)
+    // -------------------------------------------------------------------------
+    // Sticky: set when a byte arrives while the serializer is busy AND the
+    // single-entry buffer is already full, i.e. the byte is lost. Cleared only
+    // by reset. Lets the host detect that the stream is no longer decodable.
+    output reg        overrun
 );
 
     // =========================================================================
@@ -302,6 +310,7 @@ module biorle1_out (
             bit_cnt   <= 4'd0;
             uart_tx   <= 1'b1;   // UART idle = mark = logic 1
             drdy      <= 1'b0;
+            overrun   <= 1'b0;
 
         end else begin
             // -----------------------------------------------------------------
@@ -325,9 +334,13 @@ module biorle1_out (
             // of magnitude faster than the minimum inter-pair interval of
             // ~50,000 cycles (one ECG sample at 500 SPS / 25 MHz).
             // -----------------------------------------------------------------
-            if (rle_valid && (state == STATE_TX) && !buf_full) begin
-                buf_data <= rle_byte;
-                buf_full <= 1'b1;
+            if (rle_valid && (state == STATE_TX)) begin
+                if (!buf_full) begin
+                    buf_data <= rle_byte;
+                    buf_full <= 1'b1;
+                end else begin
+                    overrun  <= 1'b1;   // v1.1 BUG-02: byte lost, flag it
+                end
             end
 
             // -----------------------------------------------------------------
@@ -338,46 +351,33 @@ module biorle1_out (
                 // =============================================================
                 // IDLE: uart_tx held at logic 1 (mark).
                 //
-                // Two entry paths, checked in priority order:
+                // v1.1 (BUG-01): the buffered byte ALWAYS has priority because
+                // it is older. In v1.0 the fast path won, so a new byte arriving
+                // in the same cycle as a pending buffered byte was transmitted
+                // first, swapping the order of a (value, count) pair.
                 //
-                //   Fast path  — rle_valid is asserted this cycle:
-                //     Load shift_reg directly from rle_byte and start TX
-                //     immediately, with zero latency through the buffer.
-                //     This handles the first byte of every (value, count) pair.
-                //
-                //   Buffered path — buf_full is asserted, rle_valid is not:
-                //     A byte was captured into buf_data while the previous TX
-                //     was in progress. Load it now and start TX.
-                //     This handles the second byte (count) of each pair.
-                //
-                // The fast path has priority to prevent a race: if rle_valid
-                // and buf_full were both asserted simultaneously (architecturally
-                // impossible at ECG data rates but defensively handled), the
-                // buffered byte would be served next cycle from buf_data, which
-                // is unaffected by the fast-path load of shift_reg.
+                //   Buffered path - buf_full: send buf_data now. If a new byte
+                //     arrives in this same cycle it refills the buffer (the old
+                //     entry is consumed in this cycle), so nothing is lost.
+                //   Fast path - no buffered byte, rle_valid: send rle_byte
+                //     directly with zero latency.
                 // =============================================================
                 STATE_IDLE: begin
                     uart_tx <= 1'b1;             // UART idle / mark
 
-                    if (rle_valid) begin
-                        // -----------------------------------------------------
-                        // Fast path: byte arrives while idle.
-                        // Load directly into the serializer — skip buf_data.
-                        // buf_full is unchanged (the buffer is not involved).
-                        // -----------------------------------------------------
-                        shift_reg <= rle_byte;   // Load serializer directly
-                        baud_cnt  <= 5'd0;       // Reset baud counter
-                        bit_cnt   <= 4'd0;       // bit_cnt=0 → start bit phase
+                    if (buf_full) begin
+                        shift_reg <= buf_data;   // Oldest byte first
+                        buf_full  <= rle_valid;  // Refill if a new byte arrives
+                        if (rle_valid)
+                            buf_data <= rle_byte;
+                        baud_cnt  <= 5'd0;
+                        bit_cnt   <= 4'd0;
                         uart_tx   <= 1'b0;       // Assert start bit (space)
-                        drdy      <= 1'b1;       // Data is flowing — notify host
+                        drdy      <= 1'b1;
                         state     <= STATE_TX;
 
-                    end else if (buf_full) begin
-                        // -----------------------------------------------------
-                        // Buffered path: byte was captured during prior TX.
-                        // -----------------------------------------------------
-                        shift_reg <= buf_data;   // Load serializer from buffer
-                        buf_full  <= 1'b0;       // Consume buffer entry
+                    end else if (rle_valid) begin
+                        shift_reg <= rle_byte;   // Fast path: load serializer
                         baud_cnt  <= 5'd0;
                         bit_cnt   <= 4'd0;
                         uart_tx   <= 1'b0;       // Assert start bit (space)
@@ -385,8 +385,7 @@ module biorle1_out (
                         state     <= STATE_TX;
 
                     end else begin
-                        // No data available.
-                        drdy <= 1'b0;
+                        drdy <= 1'b0;            // No data available
                     end
                 end
 
