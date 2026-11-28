@@ -174,7 +174,12 @@
 
 `timescale 1ns/1ps
 
-module biorle1_out (
+module biorle1_out #(
+    // Baud divider: counter wraps 0..BAUD_DIV (BAUD_DIV+1 clk per bit).
+    // 26 -> 925,926 bps at 25 MHz. Exposed as a parameter (v1.1) only so the
+    // formal harness can shorten frames; the top level uses the default.
+    parameter [4:0] BAUD_DIV = 5'd26
+) (
     // -------------------------------------------------------------------------
     // Clock and reset
     // -------------------------------------------------------------------------
@@ -234,7 +239,6 @@ module biorle1_out (
     // Error vs. 921,600 target = +0.47% (within ±2% UART tolerance).
     // Stored as a 5-bit constant (range 0..31, value 27 fits in 5 bits).
     // =========================================================================
-    localparam [4:0] BAUD_DIV = 5'd26;  // Counter wraps 0..26 (27 cycles per baud)
 
     // =========================================================================
     // Internal registers
@@ -502,6 +506,66 @@ module biorle1_out (
             endcase
         end
     end
+
+`ifdef FORMAL
+    // =========================================================================
+    // Formal properties (SymbiYosys; ignored by synthesis)
+    // A shadow queue of accepted-but-not-started bytes proves that every byte
+    // is either transmitted in arrival order or counted as a drop that sets
+    // the sticky overrun flag (BUG-01 / BUG-02).
+    // =========================================================================
+    reg f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume(!rst_n);
+
+    wire f_start = rst_n && (state == STATE_IDLE) && (buf_full || rle_valid);
+    wire f_drop  = rst_n && rle_valid && (state == STATE_TX) && buf_full;
+    wire f_push  = rst_n && rle_valid && !f_drop;
+    reg  [7:0] f_q0, f_q1;
+    reg  [1:0] f_n;
+    wire [7:0] f_head   = (f_n == 2'd0) ? rle_byte : f_q0;
+    wire [7:0] f_loaded = buf_full ? buf_data : rle_byte;
+
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            f_n <= 2'd0;
+        end else begin
+            case ({f_push, f_start})
+                2'b10: begin
+                    if (f_n == 2'd0) f_q0 <= rle_byte; else f_q1 <= rle_byte;
+                    f_n <= f_n + 2'd1;
+                end
+                2'b01: begin
+                    f_q0 <= f_q1;
+                    f_n  <= f_n - 2'd1;
+                end
+                2'b11: begin
+                    if (f_n != 2'd0) f_q0 <= (f_n == 2'd1) ? rle_byte : f_q1;
+                end
+                default: ;
+            endcase
+        end
+    end
+
+    always @(*) begin
+        if (f_past_valid) begin
+            assert(f_n == {1'b0, buf_full});            // queue == buffer
+            if (buf_full) assert(f_q0 == buf_data);      // same content
+            if (f_start)  assert(f_loaded == f_head);    // FIFO order (BUG-01)
+            assert(bit_cnt <= 4'd9);
+            assert(baud_cnt <= BAUD_DIV);
+            if (state == STATE_IDLE) assert(uart_tx == 1'b1);
+        end
+    end
+
+    always @(posedge clk) begin
+        if (f_past_valid && $past(rst_n) && rst_n) begin
+            if ($past(f_drop))  assert(overrun);         // drop is flagged (BUG-02)
+            if ($past(overrun)) assert(overrun);         // sticky
+        end
+        cover(f_past_valid && rst_n && overrun);
+    end
+`endif
 
 endmodule
 // =============================================================================

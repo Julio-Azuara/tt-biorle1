@@ -452,6 +452,29 @@ module biorle1_spi_rx (
     // This wire prevents a Verilator UNUSEDSIGNAL warning without affecting synthesis.
     wire _unused_ok = shift_reg[71];
 
+`ifdef FORMAL
+    // =========================================================================
+    // Formal properties: at most one sample per CS_N window (BUG-06) and the
+    // bit counter never exceeds 72.
+    // =========================================================================
+    reg f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume(!rst_n);
+
+    reg [1:0] f_nsamp;
+    always @(posedge clk)
+        if (!rst_n || negedge_cs_n) f_nsamp <= 2'd0;
+        else if (sample_valid && f_nsamp != 2'd3) f_nsamp <= f_nsamp + 2'd1;
+
+    always @(*) begin
+        if (f_past_valid && rst_n) begin
+            assert(bit_count <= 7'd72);
+            assert(f_nsamp <= 2'd1);
+        end
+    end
+    always @(posedge clk) cover(f_past_valid && rst_n && sample_valid);
+`endif
+
 endmodule
 // =============================================================================
 // End of biorle1_spi_rx.v

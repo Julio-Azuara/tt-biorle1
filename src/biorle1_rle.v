@@ -459,6 +459,57 @@ module biorle1_rle (
         end
     end
 
+`ifdef FORMAL
+    // =========================================================================
+    // Formal properties: sample conservation and pair structure.
+    // Assumption: delta_valid pulses are >= 4 cycles apart (in the chip they
+    // are >= 432 cycles apart: one 72-bit SPI frame).
+    // =========================================================================
+    reg f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume(!rst_n);
+
+    reg [2:0] f_gap;
+    always @(posedge clk)
+        if (!rst_n) f_gap <= 3'd7;
+        else f_gap <= delta_valid ? 3'd0 : ((f_gap == 3'd7) ? 3'd7 : f_gap + 3'd1);
+    always @(*) if (f_past_valid && delta_valid) assume(f_gap >= 3'd3);
+
+    reg [11:0] f_in, f_out;
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            f_in  <= 12'd0;
+            f_out <= 12'd0;
+        end else begin
+            if (delta_valid) f_in <= f_in + 12'd1;
+            if (out_valid && out_is_count) f_out <= f_out + {4'd0, out_byte};
+        end
+    end
+
+    wire [11:0] f_pending =
+        ((state == RUNNING) || (state == EMIT_VALUE)) ? {4'd0, run_count} : 12'd0;
+    wire [11:0] f_visible = (out_valid && out_is_count) ? {4'd0, out_byte} : 12'd0;
+
+    always @(*) begin
+        if (f_past_valid && rst_n) begin
+            // Every delta received is emitted, pending in the run, or buffered.
+            assert(f_in == f_out + f_visible + f_pending + {11'd0, buf_valid});
+            if (state == RUNNING || state == EMIT_VALUE) assert(run_count != 8'd0);
+            if (out_valid && out_is_count) assert(out_byte != 8'd0);
+            if (state == IDLE) assert(!buf_valid);
+        end
+    end
+
+    always @(posedge clk) begin
+        if (f_past_valid && $past(rst_n) && rst_n) begin
+            // A value byte is always followed by its count byte.
+            if ($past(out_valid && !out_is_count)) assert(out_valid && out_is_count);
+            if (out_valid && out_is_count) assert($past(out_valid && !out_is_count));
+        end
+        cover(f_past_valid && rst_n && out_valid && out_is_count && out_byte == 8'd3);
+    end
+`endif
+
 endmodule
 // =============================================================================
 // End of biorle1_rle.v

@@ -188,6 +188,40 @@ module biorle1_delta (
         end
     end
 
+`ifdef FORMAL
+    // =========================================================================
+    // Formal properties (compress mode): the encoder state equals the
+    // decoder's running reconstruction (BUG-05), and in-range differences
+    // are encoded exactly with no overflow.
+    // =========================================================================
+    reg f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume(!rst_n);
+    always @(*) assume(!bypass);
+
+    reg  [15:0] f_recon;
+    always @(posedge clk)
+        if (!rst_n) f_recon <= 16'd0;
+        else if (delta_valid) f_recon <= f_recon + {{8{delta[7]}}, delta};
+
+    wire [15:0] f_recon_now = f_recon + (delta_valid ? {{8{delta[7]}}, delta} : 16'd0);
+
+    always @(*) begin
+        if (f_past_valid && rst_n) assert(prev_sample == f_recon_now);
+    end
+
+    always @(posedge clk) begin
+        if (f_past_valid && $past(rst_n) && rst_n && $past(sample_valid)) begin
+            if (($signed($past(diff)) <= 127) && ($signed($past(diff)) >= -128)) begin
+                assert(delta == $past(diff[7:0]));
+                assert(!overflow_flag);
+            end else begin
+                assert(overflow_flag);
+            end
+        end
+    end
+`endif
+
 endmodule
 // =============================================================================
 // End of biorle1_delta.v
