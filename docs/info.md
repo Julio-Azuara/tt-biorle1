@@ -20,7 +20,7 @@ Computes the signed difference between consecutive samples (`delta = current −
 **3. RLE Encoder + UART Output (`biorle1_rle` + `biorle1_out`)**
 Consecutive identical delta values are run-length encoded into (value, count) byte pairs with a maximum run length of 255. Each pair is serialized over UART at 921,600 bps (8N1). A flush signal (ui_in[4]) forces emission of any pending run, which is required between ECG record segments.
 
-Typical ECG compression ratio: **2–4×** (verified against MIT-BIH Arrhythmia Database records 100–109).
+Measured compression ratio: **1.13–1.35×** versus 16-bit samples on MIT-BIH Arrhythmia Database records 100–109 (full 30-minute records, lossless). Run-length coding pays off on flat or slowly varying segments; on noisy real ECG most runs have length 1.
 
 ## How to test
 
