@@ -469,7 +469,12 @@ module biorle1_spi_rx (
     always @(*) begin
         if (f_past_valid && rst_n) begin
             assert(bit_count <= 7'd72);
-            assert(f_nsamp <= 2'd1);
+            assert({1'b0, f_nsamp} + {2'b00, sample_valid} <= 3'd1);
+            // Strengthening invariants (make the induction step provable):
+            // a sample is only produced, or already counted, once the frame
+            // counter has saturated at 72.
+            if (sample_valid)    assert(bit_count == 7'd72);
+            if (f_nsamp != 2'd0) assert(bit_count == 7'd72);
         end
     end
     always @(posedge clk) cover(f_past_valid && rst_n && sample_valid);

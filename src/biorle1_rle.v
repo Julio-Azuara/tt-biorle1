@@ -410,17 +410,16 @@ module biorle1_rle (
                 // waiting (buf_valid) or not.
                 // =============================================================
                 EMIT_COUNT: begin
-                    // If a new delta arrives while we are in EMIT_COUNT, capture
-                    // it into the buffer (same defensive logic as EMIT_VALUE).
-                    // Because buf_valid should have been consumed below on the
-                    // same cycle, this only fires if the upstream module sends
-                    // a delta on the exact cycle we transition out of EMIT_COUNT.
-                    // The priority is: consume buf_valid first (done below), then
-                    // check delta_valid for new arrivals.
-                    if (delta_valid && !buf_valid) begin
-                        buf_delta <= delta;
-                        buf_valid <= 1'b1;
-                    end
+                    // v1.1 (BUG-07, found by formal verification): in v1.0 a
+                    // delta arriving in this cycle with an empty buffer was
+                    // written into the buffer while the FSM went to IDLE, where
+                    // the buffer is never read. The sample was lost and the
+                    // stale entry later corrupted a run. This happens when a
+                    // flush lands exactly two cycles before a new sample.
+                    // Now such a delta directly starts the next run (below).
+                    // (A buffered delta and a new delta together would require
+                    // two samples 2 cycles apart; the SPI frame makes them
+                    // >= 432 cycles apart.)
 
                     // out_valid was driven high in EMIT_VALUE; the default
                     // assignment at the top of this block has cleared it for
@@ -436,6 +435,12 @@ module biorle1_rle (
                         buf_valid <= 1'b0;      // Consume the buffer entry
                         // buf_delta register content is superseded; no need to clear.
                         state     <= RUNNING;
+                    end else if (delta_valid) begin
+                        // BUG-07: a delta arriving now starts the next run.
+                        run_value  <= delta;
+                        run_count  <= 8'h01;
+                        sample_cnt <= sample_cnt + 6'd1;
+                        state      <= RUNNING;
                     end else begin
                         // -------------------------------------------------------
                         // No buffered delta. Return to IDLE and wait for the next

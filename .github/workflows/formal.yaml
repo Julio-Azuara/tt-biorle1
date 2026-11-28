@@ -17,6 +17,8 @@ jobs:
 
       - name: Install OSS CAD Suite (Yosys, SymbiYosys, solvers)
         uses: YosysHQ/setup-oss-cad-suite@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run SymbiYosys (prove + cover)
         working-directory: formal
