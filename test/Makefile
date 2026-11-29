@@ -15,6 +15,7 @@ PROJECT_SOURCES += biorle1_spi_rx.v
 PROJECT_SOURCES += biorle1_delta.v
 PROJECT_SOURCES += biorle1_rle.v
 PROJECT_SOURCES += biorle1_out.v
+PROJECT_SOURCES += art_logos.v
 
 ifneq ($(GATES),yes)
 
@@ -36,6 +37,7 @@ VERILOG_SOURCES += $(PDK_ROOT)/sky130A/libs.ref/sky130_fd_sc_hd/verilog/sky130_f
 
 # this gets copied in by the GDS action workflow
 VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
+VERILOG_SOURCES += $(SRC_DIR)/art_logos.v
 
 endif
 

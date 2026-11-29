@@ -24,5 +24,49 @@
   "RUN_CTS": 1,
   "FP_PDN_MULTILAYER": 0,
   "MAGIC_DEF_LABELS": 0,
-  "MAGIC_WRITE_LEF_PINONLY": 1
+  "MAGIC_WRITE_LEF_PINONLY": 1,
+  "MACROS": {
+    "baja_logo": {
+      "instances": {
+        "logo_baja": {
+          "location": [
+            24.38,
+            59.84
+          ],
+          "orientation": "N"
+        }
+      },
+      "gds": [
+        "dir::../macros/baja_logo.gds"
+      ],
+      "lef": [
+        "dir::../macros/baja_logo.lef"
+      ]
+    },
+    "cnyn_logo": {
+      "instances": {
+        "logo_cnyn": {
+          "location": [
+            108.1,
+            24.48
+          ],
+          "orientation": "N"
+        }
+      },
+      "gds": [
+        "dir::../macros/cnyn_logo.gds"
+      ],
+      "lef": [
+        "dir::../macros/cnyn_logo.lef"
+      ]
+    }
+  },
+  "IGNORE_DISCONNECTED_MODULES": [
+    "baja_logo",
+    "cnyn_logo"
+  ],
+  "FP_MACRO_HORIZONTAL_HALO": 0.92,
+  "FP_MACRO_VERTICAL_HALO": 2.72,
+  "PDN_HORIZONTAL_HALO": 0.92,
+  "PDN_VERTICAL_HALO": 2.72
 }
