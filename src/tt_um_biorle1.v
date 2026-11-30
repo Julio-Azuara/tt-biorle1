@@ -185,10 +185,10 @@ module tt_um_biorle1 (
     wire spi_mosi   = ui_in[0];  // ADS1292R DOUT serial data (async)
     wire spi_sck    = ui_in[1];  // ADS1292R SCLK (async, ≤4 MHz)
     wire spi_cs_n   = ui_in[2];  // ADS1292R CS_N (async, active-low)
-    wire bypass     = ui_in[3];  // Delta encoder bypass (0=compress, 1=bypass)
-    wire flush      = ui_in[4];  // RLE flush request (pulse high 1 cycle)
+    wire bypass_raw = ui_in[3];  // Delta encoder bypass (0=compress, 1=bypass)
+    wire flush_raw  = ui_in[4];  // RLE flush request (pulse high 1 cycle)
     // ui_in[5] is unused — tied internally to nothing (driven from outside by 0)
-    wire channel_sel = ui_in[6]; // Channel select (0=CH1, 1=CH2)
+    wire chsel_raw  = ui_in[6]; // Channel select (0=CH1, 1=CH2)
     // ui_in[7] is unused — tied internally to nothing (driven from outside by 0)
 
     // =========================================================================
@@ -262,8 +262,14 @@ module tt_um_biorle1 (
     assign uo_out[5]   = frame_sync;
     assign uo_out[7:6] = comp_ratio;
 
-    assign uio_out = 8'h00;   // All bidirectional output paths driven low
-    assign uio_oe  = 8'h00;   // All bidirectional pads configured as inputs
+    // -------------------------------------------------------------------------
+    // v1.1 (BUG-02): sticky status flags on otherwise unused bidirectional pins.
+    //   uio[0] = uart_overrun  : a compressed byte was dropped (stream invalid)
+    //   uio[1] = sat_seen      : delta clamping occurred at least once
+    // Both are cleared only by reset. uio[7:2] remain unused inputs.
+    // -------------------------------------------------------------------------
+    assign uio_out = {6'b000000, sat_seen, uart_overrun};   // All bidirectional output paths driven low
+    assign uio_oe  = 8'b0000_0011;   // All bidirectional pads configured as inputs
 
     // Suppress unused-input warnings for the two unused ui_in bits and for
     // uio_in. Assigning them to a local wire (that is then unused) is the
@@ -280,6 +286,42 @@ module tt_um_biorle1 (
     // The three SPI inputs (spi_mosi, spi_sck, spi_cs_n) are internally
     // resynchronized with 2-FF chains clocked by the 25 MHz system clock.
     // =========================================================================
+
+    // =========================================================================
+    // v1.1 (BUG-03, BUG-04): synchronize the asynchronous control pins.
+    // bypass, flush and channel_sel come from DIP switches or the demo-board
+    // RP2350 and are asynchronous to clk. In v1.0 they fed FSM and datapath
+    // registers directly (metastability risk). Each now passes through a 2-FF
+    // synchronizer; flush is additionally edge-detected into a 1-cycle pulse,
+    // so holding the pin high requests exactly one flush.
+    // =========================================================================
+    reg [2:0] ctl_meta;     // {chsel, flush, bypass} first stage
+    reg [2:0] ctl_sync;     // second stage
+    reg       flush_prev;   // for rising-edge detection
+    reg       uart_overrun; // sticky copy exported on uio_out[0]
+    reg       sat_seen;     // sticky delta-saturation flag on uio_out[1]
+    wire      uart_overrun_w;
+
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            ctl_meta     <= 3'b000;
+            ctl_sync     <= 3'b000;
+            flush_prev   <= 1'b0;
+            uart_overrun <= 1'b0;
+            sat_seen     <= 1'b0;
+        end else begin
+            ctl_meta     <= {chsel_raw, flush_raw, bypass_raw};
+            ctl_sync     <= ctl_meta;
+            flush_prev   <= ctl_sync[1];
+            uart_overrun <= uart_overrun_w;
+            if (overflow_flag)
+                sat_seen <= 1'b1;
+        end
+    end
+
+    wire bypass      = ctl_sync[0];
+    wire flush       = ctl_sync[1] & ~flush_prev;   // 1-cycle request pulse
+    wire channel_sel = ctl_sync[2];
 
     biorle1_spi_rx u_spi_rx (
         .clk          (clk),
@@ -352,8 +394,13 @@ module tt_um_biorle1 (
         .rle_byte  (rle_out_byte),
         .rle_valid (rle_out_valid),
         .uart_tx   (uart_tx),
-        .drdy      (drdy)
+        .drdy      (drdy),
+        .overrun   (uart_overrun_w)
     );
+
+    // Metal4 artwork (no connections, see art_logos.v)
+    (* keep *) baja_logo logo_baja ();
+    (* keep *) cnyn_logo logo_cnyn ();
 
 endmodule
 // =============================================================================

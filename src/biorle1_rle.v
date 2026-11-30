@@ -156,6 +156,13 @@ module biorle1_rle (
     reg [7:0] buf_delta;
     reg       buf_valid;
 
+    // v1.1 (BUG-03): flush is now a one-cycle pulse from a synchronizer in the
+    // top level. A request that cannot be served immediately (because a delta
+    // arrives in the same cycle, or the FSM is emitting) is held here until the
+    // FSM returns to RUNNING with no delta_valid. In v1.0 such a request was lost.
+    reg       flush_pending;
+    wire      flush_req = flush | flush_pending;
+
     // Compression ratio rolling counter.
     // ratio_cnt counts the number of same-delta events (i.e., run_count
     // increments) within a 64-sample window. A 6-bit counter saturates at 63.
@@ -200,6 +207,7 @@ module biorle1_rle (
             run_count    <= 8'h00;
             buf_delta    <= 8'h00;
             buf_valid    <= 1'b0;
+            flush_pending <= 1'b0;
             out_byte     <= 8'h00;
             out_valid    <= 1'b0;
             out_is_count <= 1'b0;
@@ -220,6 +228,8 @@ module biorle1_rle (
             // -----------------------------------------------------------------
             out_valid  <= 1'b0;
             frame_sync <= 1'b0;
+            if (flush)
+                flush_pending <= 1'b1;   // Latch request; served in RUNNING
 
             // -----------------------------------------------------------------
             // FSM: state transitions and datapath operations
@@ -245,8 +255,10 @@ module biorle1_rle (
                         // This is the first sample of (potentially) a new run,
                         // so it counts as one sample in the telemetry window.
                         sample_cnt <= sample_cnt + 6'd1;
+                    end else begin
+                        // flush while IDLE with no new delta: nothing to emit.
+                        flush_pending <= 1'b0;
                     end
-                    // flush while IDLE: no pending run, nothing to emit. No action.
                 end
 
                 // =============================================================
@@ -258,7 +270,8 @@ module biorle1_rle (
                 // pair it goes to EMIT_COUNT, which then decides the next state.
                 // =============================================================
                 RUNNING: begin
-                    if (flush && !delta_valid) begin
+                    if (flush_req && !delta_valid) begin
+                        flush_pending <= 1'b0;   // Request served
                         // -------------------------------------------------------
                         // FLUSH path (no simultaneous delta_valid):
                         // End-of-frame requested. Emit the pending run immediately
@@ -397,17 +410,16 @@ module biorle1_rle (
                 // waiting (buf_valid) or not.
                 // =============================================================
                 EMIT_COUNT: begin
-                    // If a new delta arrives while we are in EMIT_COUNT, capture
-                    // it into the buffer (same defensive logic as EMIT_VALUE).
-                    // Because buf_valid should have been consumed below on the
-                    // same cycle, this only fires if the upstream module sends
-                    // a delta on the exact cycle we transition out of EMIT_COUNT.
-                    // The priority is: consume buf_valid first (done below), then
-                    // check delta_valid for new arrivals.
-                    if (delta_valid && !buf_valid) begin
-                        buf_delta <= delta;
-                        buf_valid <= 1'b1;
-                    end
+                    // v1.1 (BUG-07, found by formal verification): in v1.0 a
+                    // delta arriving in this cycle with an empty buffer was
+                    // written into the buffer while the FSM went to IDLE, where
+                    // the buffer is never read. The sample was lost and the
+                    // stale entry later corrupted a run. This happens when a
+                    // flush lands exactly two cycles before a new sample.
+                    // Now such a delta directly starts the next run (below).
+                    // (A buffered delta and a new delta together would require
+                    // two samples 2 cycles apart; the SPI frame makes them
+                    // >= 432 cycles apart.)
 
                     // out_valid was driven high in EMIT_VALUE; the default
                     // assignment at the top of this block has cleared it for
@@ -423,6 +435,12 @@ module biorle1_rle (
                         buf_valid <= 1'b0;      // Consume the buffer entry
                         // buf_delta register content is superseded; no need to clear.
                         state     <= RUNNING;
+                    end else if (delta_valid) begin
+                        // BUG-07: a delta arriving now starts the next run.
+                        run_value  <= delta;
+                        run_count  <= 8'h01;
+                        sample_cnt <= sample_cnt + 6'd1;
+                        state      <= RUNNING;
                     end else begin
                         // -------------------------------------------------------
                         // No buffered delta. Return to IDLE and wait for the next
@@ -445,6 +463,66 @@ module biorle1_rle (
             endcase
         end
     end
+
+`ifdef FORMAL
+    // =========================================================================
+    // Formal properties: sample conservation and pair structure.
+    // Assumption: delta_valid pulses are >= 4 cycles apart (in the chip they
+    // are >= 432 cycles apart: one 72-bit SPI frame).
+    // =========================================================================
+    reg f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume(!rst_n);
+
+    reg [2:0] f_gap;
+    always @(posedge clk)
+        if (!rst_n) f_gap <= 3'd7;
+        else f_gap <= delta_valid ? 3'd0 : ((f_gap == 3'd7) ? 3'd7 : f_gap + 3'd1);
+    always @(*) if (f_past_valid && delta_valid) assume(f_gap >= 3'd3);
+
+    reg [11:0] f_in, f_out;
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            f_in  <= 12'd0;
+            f_out <= 12'd0;
+        end else begin
+            if (delta_valid) f_in <= f_in + 12'd1;
+            if (out_valid && out_is_count) f_out <= f_out + {4'd0, out_byte};
+        end
+    end
+
+    wire [11:0] f_pending =
+        ((state == RUNNING) || (state == EMIT_VALUE)) ? {4'd0, run_count} : 12'd0;
+    wire [11:0] f_visible = (out_valid && out_is_count) ? {4'd0, out_byte} : 12'd0;
+
+    always @(*) begin
+        if (f_past_valid && rst_n) begin
+            // Every delta received is emitted, pending in the run, or buffered.
+            assert(f_in == f_out + f_visible + f_pending + {11'd0, buf_valid});
+            if (state == RUNNING || state == EMIT_VALUE) assert(run_count != 8'd0);
+            if (out_valid && out_is_count) assert(out_byte != 8'd0);
+            if (state == IDLE) assert(!buf_valid);
+            // Strengthening invariants for the induction step: the output
+            // strobes are a function of the FSM state, and a buffered delta
+            // can only exist right after the delta that filled it.
+            assert((state == EMIT_VALUE) == (out_valid && !out_is_count));
+            assert((state == EMIT_COUNT) == (out_valid &&  out_is_count));
+            if (state == RUNNING)    assert(!buf_valid);
+            if (state == EMIT_COUNT) assert(out_byte == run_count);
+            if (state == EMIT_VALUE && buf_valid) assert(f_gap == 3'd0);
+            if (state == EMIT_COUNT && buf_valid) assert(f_gap <= 3'd1);
+        end
+    end
+
+    always @(posedge clk) begin
+        if (f_past_valid && $past(rst_n) && rst_n) begin
+            // A value byte is always followed by its count byte.
+            if ($past(out_valid && !out_is_count)) assert(out_valid && out_is_count);
+            if (out_valid && out_is_count) assert($past(out_valid && !out_is_count));
+        end
+        cover(f_past_valid && rst_n && out_valid && out_is_count && out_byte == 8'd3);
+    end
+`endif
 
 endmodule
 // =============================================================================

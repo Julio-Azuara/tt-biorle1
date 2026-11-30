@@ -1,0 +1,15 @@
+VERSION 5.7 ;
+BUSBITCHARS "[]" ;
+DIVIDERCHAR "/" ;
+MACRO baja_logo
+  CLASS BLOCK ;
+  FOREIGN baja_logo ;
+  ORIGIN 0 0 ;
+  SIZE 31.280 BY 10.880 ;
+  OBS
+    LAYER met4 ;
+      RECT 0.000 0.000 31.280 10.880 ;
+  END
+END baja_logo
+
+END LIBRARY

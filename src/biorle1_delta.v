@@ -165,7 +165,16 @@ module biorle1_delta (
             // Update prev_sample to the current sample, regardless of bypass.
             // This keeps the delta encoder state consistent so that when bypass
             // is deasserted, the first post-bypass delta is computed correctly.
-            prev_sample <= sample_data;
+            // v1.1 (BUG-05): in compress mode prev_sample tracks the value the
+            // DECODER reconstructs (prev + emitted delta), not the raw sample.
+            // Without clamping this equals sample_data exactly. When clamping
+            // occurs, v1.0 left a permanent offset in the reconstruction (and
+            // the first sample after reset always clamps against 0); now the
+            // error is bounded and decays at up to 127 LSB per sample.
+            if (bypass)
+                prev_sample <= sample_data;
+            else
+                prev_sample <= prev_sample + {{8{sat_delta[7]}}, sat_delta};
 
         end else begin
             // No new sample this cycle: hold overflow_flag, clear delta_valid.
@@ -178,6 +187,40 @@ module biorle1_delta (
             // read it reliably between samples.
         end
     end
+
+`ifdef FORMAL
+    // =========================================================================
+    // Formal properties (compress mode): the encoder state equals the
+    // decoder's running reconstruction (BUG-05), and in-range differences
+    // are encoded exactly with no overflow.
+    // =========================================================================
+    reg f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume(!rst_n);
+    always @(*) assume(!bypass);
+
+    reg  [15:0] f_recon;
+    always @(posedge clk)
+        if (!rst_n) f_recon <= 16'd0;
+        else if (delta_valid) f_recon <= f_recon + {{8{delta[7]}}, delta};
+
+    wire [15:0] f_recon_now = f_recon + (delta_valid ? {{8{delta[7]}}, delta} : 16'd0);
+
+    always @(*) begin
+        if (f_past_valid && rst_n) assert(prev_sample == f_recon_now);
+    end
+
+    always @(posedge clk) begin
+        if (f_past_valid && $past(rst_n) && rst_n && $past(sample_valid)) begin
+            if (($signed($past(diff)) <= 127) && ($signed($past(diff)) >= -128)) begin
+                assert(delta == $past(diff[7:0]));
+                assert(!overflow_flag);
+            end else begin
+                assert(overflow_flag);
+            end
+        end
+    end
+`endif
 
 endmodule
 // =============================================================================

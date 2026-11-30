@@ -1,6 +1,6 @@
 project:
   title:       "BioRLE-1 — Lossless Biosignal Compressor"
-  author:      "Julio Izquierdo"
+  author:      "Sascab Microsystems"
   discord:     ""
   description: >
     Lossless ECG/EEG delta-RLE compressor for Holter monitors and wearable biosignal
@@ -8,7 +8,7 @@ project:
     frame, up to 4 MHz), applies first-order delta encoding with signed saturation
     clamping to 8 bits, then run-length encodes consecutive identical deltas and
     streams compressed (value, count) byte pairs over UART at 921,600 bps.
-    Typical compression ratio for ECG signals: 2-4x. Estimated cell count: ~139 cells.
+    Lossless; measured compression on MIT-BIH records 100-109: 1.13-1.35x vs. 16-bit samples. Hardened size: ~1,000 logic cells in a 1x1 tile.
   language:    "Verilog"
   clock_hz:    25000000
 
@@ -22,6 +22,7 @@ project:
     - "biorle1_delta.v"
     - "biorle1_rle.v"
     - "biorle1_out.v"
+    - "art_logos.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 pinout:
@@ -46,8 +47,8 @@ pinout:
   uo[7]: "comp_ratio[1]"
 
   # Bidirectional pins
-  uio[0]: ""
-  uio[1]: ""
+  uio[0]: "uart_overrun (sticky)"
+  uio[1]: "sat_seen (sticky)"
   uio[2]: ""
   uio[3]: ""
   uio[4]: ""

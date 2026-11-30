@@ -1,0 +1,35 @@
+name: formal
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  formal:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [out, rle, delta, spi_rx]
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install OSS CAD Suite (Yosys, SymbiYosys, solvers)
+        uses: YosysHQ/setup-oss-cad-suite@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run SymbiYosys (prove + cover)
+        working-directory: formal
+        run: sby -f biorle1_${{ matrix.target }}.sby
+
+      - name: Upload formal logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: formal-${{ matrix.target }}
+          path: |
+            formal/biorle1_${{ matrix.target }}_*/logfile.txt
+            formal/biorle1_${{ matrix.target }}_*/engine_*/*.vcd
+          if-no-files-found: ignore

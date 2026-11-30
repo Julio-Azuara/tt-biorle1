@@ -241,8 +241,8 @@ module biorle1_spi_rx (
     // both be high in the same clock cycle.
     // =========================================================================
 
-    
-    wire frame_error    = posedge_cs_n & (bit_count != 7'd71) & frame_active;
+    reg        extra_bits;  // v1.1: SCK edges seen after the 72nd bit
+    wire frame_error    = posedge_cs_n & ((bit_count != 7'd72) | extra_bits) & frame_active;
 
     // =========================================================================
     // Main synchronous block — all registers, all clock cycles
@@ -269,6 +269,7 @@ module biorle1_spi_rx (
             cs_n_prev    <= 1'b1;   // Match idle cs_n_sync to prevent false edge
             shift_reg    <= 72'h0;
             bit_count    <= 7'd0;
+            extra_bits   <= 1'b0;
             sample_data  <= 16'h0000;
             sample_valid <= 1'b0;
             frame_active <= 1'b0;
@@ -331,6 +332,7 @@ module biorle1_spi_rx (
             if (negedge_cs_n) begin
                 frame_active <= 1'b1;
                 bit_count    <= 7'd0;
+                extra_bits   <= 1'b0;
                 shift_reg    <= 72'h0;
                 spi_error    <= 1'b0;   // Fresh start; previous error no longer relevant
             end
@@ -379,11 +381,18 @@ module biorle1_spi_rx (
             // is stable for >=45 ns before the negedge_sck pulse fires.
             // This is well within SkyWater 130nm setup requirements.
             // =================================================================
-            if (negedge_sck && !cs_n_sync) begin
+            // v1.1 (BUG-06): bit_count saturates at 72 once a frame is complete.
+            // Further SCK edges in the same CS_N window are ignored (v1.0
+            // re-captured and re-emitted a shifted, invalid sample on each one)
+            // and the frame is reported as malformed through spi_error.
+            if (negedge_sck && !cs_n_sync && (bit_count == 7'd72)) begin
+                extra_bits <= 1'b1;
+            end else if (negedge_sck && !cs_n_sync) begin
                 // Shift the new bit into the LSB of the 72-bit shift register.
                 shift_reg <= {shift_reg[70:0], mosi_sync};
 
                 if (bit_count == 7'd71) begin
+                    bit_count <= 7'd72;   // Frame complete: stop counting
                     // ---------------------------------------------------------
                     // Frame complete: the 72nd bit has just been received.
                     //
@@ -442,6 +451,34 @@ module biorle1_spi_rx (
     // Bit 71 (STATUS[23], the MSB) is written by the shift operation but never read.
     // This wire prevents a Verilator UNUSEDSIGNAL warning without affecting synthesis.
     wire _unused_ok = shift_reg[71];
+
+`ifdef FORMAL
+    // =========================================================================
+    // Formal properties: at most one sample per CS_N window (BUG-06) and the
+    // bit counter never exceeds 72.
+    // =========================================================================
+    reg f_past_valid = 1'b0;
+    always @(posedge clk) f_past_valid <= 1'b1;
+    always @(*) if (!f_past_valid) assume(!rst_n);
+
+    reg [1:0] f_nsamp;
+    always @(posedge clk)
+        if (!rst_n || negedge_cs_n) f_nsamp <= 2'd0;
+        else if (sample_valid && f_nsamp != 2'd3) f_nsamp <= f_nsamp + 2'd1;
+
+    always @(*) begin
+        if (f_past_valid && rst_n) begin
+            assert(bit_count <= 7'd72);
+            assert({1'b0, f_nsamp} + {2'b00, sample_valid} <= 3'd1);
+            // Strengthening invariants (make the induction step provable):
+            // a sample is only produced, or already counted, once the frame
+            // counter has saturated at 72.
+            if (sample_valid)    assert(bit_count == 7'd72);
+            if (f_nsamp != 2'd0) assert(bit_count == 7'd72);
+        end
+    end
+    always @(posedge clk) cover(f_past_valid && rst_n && sample_valid);
+`endif
 
 endmodule
 // =============================================================================

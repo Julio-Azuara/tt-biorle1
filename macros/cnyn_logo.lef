@@ -1,0 +1,15 @@
+VERSION 5.7 ;
+BUSBITCHARS "[]" ;
+DIVIDERCHAR "/" ;
+MACRO cnyn_logo
+  CLASS BLOCK ;
+  FOREIGN cnyn_logo ;
+  ORIGIN 0 0 ;
+  SIZE 18.860 BY 19.040 ;
+  OBS
+    LAYER met4 ;
+      RECT 0.000 0.000 18.860 19.040 ;
+  END
+END cnyn_logo
+
+END LIBRARY
