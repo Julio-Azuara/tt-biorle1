@@ -22,6 +22,7 @@ project:
     - "biorle1_delta.v"
     - "biorle1_rle.v"
     - "biorle1_out.v"
+    - "art_logos.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 pinout:

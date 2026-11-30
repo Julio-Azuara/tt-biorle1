@@ -398,6 +398,10 @@ module tt_um_biorle1 (
         .overrun   (uart_overrun_w)
     );
 
+    // Metal4 artwork (no connections, see art_logos.v)
+    (* keep *) baja_logo logo_baja ();
+    (* keep *) cnyn_logo logo_cnyn ();
+
 endmodule
 // =============================================================================
 // End of tt_um_biorle1.v
